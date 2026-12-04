@@ -1,7 +1,7 @@
 <!-- readme-sync:repo:start -->
 # kitze\-sponsors\-react
 
-Framework\-agnostic React sponsor slots, rails, spotlight pills, live booking previews, and safe link/contrast helpers\.
+Framework\-agnostic React sponsor slots, rails, spotlight pills, and safe link helpers
 <!-- readme-sync:repo:end -->
 
 <!-- readme-sync:header:start -->
