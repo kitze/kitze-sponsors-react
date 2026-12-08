@@ -158,7 +158,7 @@ export function KitzeSponsorDialog({
   plans,
   siteCheckoutReady = true,
   networkCheckoutUrl,
-  creatorAvatarUrl = "https://unavatar.io/x/thekitze",
+  creatorAvatarUrl = "https://pbs.twimg.com/profile_images/2124759154015326208/yW-h2sc3_400x400.jpg",
   creatorName = "Kitze",
   networkSites = DEFAULT_NETWORK_SITES,
   onStartCheckout,
@@ -400,33 +400,25 @@ export function KitzeSponsorDialog({
             marginBottom: "20px",
           }}
         >
-          <div
+          <img
+            src={creatorAvatarUrl}
+            alt={creatorName}
+            width={56}
+            height={56}
             style={{
-              position: "relative",
-              width: "54px",
-              height: "54px",
+              width: "56px",
+              height: "56px",
               borderRadius: "999px",
-              padding: "2px",
-              background:
-                "linear-gradient(135deg, #4f46e5 0%, #22d3ee 55%, #ffd12e 100%)",
+              objectFit: "cover",
+              display: "block",
               flexShrink: 0,
+              backgroundColor: palette.surface,
+              border: `2px solid ${palette.bg}`,
+              boxShadow: isDark
+                ? "0 0 0 1px rgba(255,255,255,0.14), 0 8px 20px rgba(0,0,0,0.45)"
+                : "0 0 0 1px rgba(15,23,42,0.10), 0 8px 20px rgba(15,23,42,0.12)",
             }}
-          >
-            <img
-              src={creatorAvatarUrl}
-              alt={creatorName}
-              width={50}
-              height={50}
-              style={{
-                width: "100%",
-                height: "100%",
-                borderRadius: "999px",
-                objectFit: "cover",
-                display: "block",
-                backgroundColor: palette.surface,
-              }}
-            />
-          </div>
+          />
 
           <div style={{ minWidth: 0 }}>
             <h2
