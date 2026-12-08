@@ -31,6 +31,16 @@ export {
 } from "./react/sponsor-preview-card.js";
 
 export {
+  KitzeSponsorDialog,
+  type KitzeSponsorDialogProps,
+} from "./react/sponsor-dialog.js";
+
+export {
+  KitzeSponsorSetup,
+  type KitzeSponsorSetupProps,
+} from "./react/sponsor-setup.js";
+
+export {
   type SponsorLinkComponent,
   type SponsorLinkComponentProps,
 } from "./react/types.js";

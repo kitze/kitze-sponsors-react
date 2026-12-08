@@ -186,3 +186,65 @@ export function resolveSponsor(sponsor: Sponsor): ResolvedSponsor {
     accentFg: firstNonEmptyString(sponsor.accentFg, sponsor.accent_fg),
   };
 }
+
+export type SponsorInterval = "monthly" | "yearly";
+
+export interface SiteSponsorPlan {
+  interval: SponsorInterval;
+  priceCents: number;
+  monthlyEquivCents: number;
+  label: string;
+  subLabel: string;
+  savingsBadge?: string;
+  enabled: boolean;
+}
+
+export interface SiteSponsorInfo {
+  name: string;
+  domain: string;
+  perks: string[];
+  setupPath?: string;
+  checkoutApi?: string;
+  setupApi?: string;
+}
+
+export interface PublicSiteSponsorsPayload<TSponsor extends Sponsor = Sponsor> {
+  items: TSponsor[];
+  checkoutUrl: string;
+  networkCheckoutUrl?: string;
+  site?: SiteSponsorInfo;
+  plans?: SiteSponsorPlan[];
+  siteCheckoutReady?: boolean;
+  activeCount?: number;
+  maxSlots?: number;
+}
+
+export interface SiteCheckoutResponse {
+  checkoutUrl: string;
+  bookingId: string;
+  setupUrl: string;
+}
+
+export interface SponsorSetupState {
+  bookingId: string;
+  status: string;
+  paid: boolean;
+  configured: boolean;
+  duration: string;
+  siteName: string;
+  siteDomain: string;
+  name: string;
+  tagline: string;
+  url: string;
+  logoUrl?: string | null;
+  badge?: string | null;
+}
+
+export interface SponsorCreativeInput {
+  token?: string;
+  name: string;
+  tagline: string;
+  url: string;
+  logoUrl?: string;
+  badge?: string;
+}
