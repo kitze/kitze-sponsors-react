@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 
+import { DEFAULT_CREATOR_AVATAR_URL } from "../core/creator-avatar.js";
 import { KITZE_PRODUCTS } from "../core/kitze-products.js";
 import type { KitzeProduct } from "../core/kitze-products.js";
 import { buildSponsorHref, sanitizeSponsorUrl, SPONSOR_LINK_REL } from "../core/link.js";
@@ -214,7 +215,7 @@ export function KitzeDownloadDialog({
   refTag,
   products,
   creatorName = "Kitze",
-  creatorAvatarUrl = "https://pbs.twimg.com/profile_images/2124759154015326208/yW-h2sc3_400x400.jpg",
+  creatorAvatarUrl = DEFAULT_CREATOR_AVATAR_URL,
   accentColor = "#4f46e5",
   theme = "auto",
   onDownloadClick,

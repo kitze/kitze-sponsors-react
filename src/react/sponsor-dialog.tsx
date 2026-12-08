@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 
+import { DEFAULT_CREATOR_AVATAR_URL } from "../core/creator-avatar.js";
 import { sanitizeSponsorUrl, SPONSOR_LINK_REL } from "../core/link.js";
 import type {
   SiteCheckoutResponse,
@@ -171,7 +172,7 @@ export function KitzeSponsorDialog({
   plans,
   siteCheckoutReady = true,
   networkCheckoutUrl,
-  creatorAvatarUrl = "https://pbs.twimg.com/profile_images/2124759154015326208/yW-h2sc3_400x400.jpg",
+  creatorAvatarUrl = DEFAULT_CREATOR_AVATAR_URL,
   creatorName = "Kitze",
   networkSites = DEFAULT_NETWORK_SITES,
   onStartCheckout,
@@ -414,10 +415,16 @@ export function KitzeSponsorDialog({
           }}
         >
           <img
-            src={creatorAvatarUrl}
+            src={creatorAvatarUrl || DEFAULT_CREATOR_AVATAR_URL}
             alt={creatorName}
             width={56}
             height={56}
+            onError={(event) => {
+              const img = event.currentTarget;
+              if (img.src !== DEFAULT_CREATOR_AVATAR_URL) {
+                img.src = DEFAULT_CREATOR_AVATAR_URL;
+              }
+            }}
             style={{
               width: "56px",
               height: "56px",

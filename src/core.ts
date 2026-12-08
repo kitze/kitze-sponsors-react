@@ -67,3 +67,5 @@ export {
   mergeSponsorsWithKitzeProducts,
   type KitzeProduct,
 } from "./core/kitze-products.js";
+
+export { DEFAULT_CREATOR_AVATAR_URL } from "./core/creator-avatar.js";
