@@ -41,6 +41,11 @@ export {
 } from "./react/sponsor-setup.js";
 
 export {
+  KitzeDownloadDialog,
+  type KitzeDownloadDialogProps,
+} from "./react/download-dialog.js";
+
+export {
   type SponsorLinkComponent,
   type SponsorLinkComponentProps,
 } from "./react/types.js";
