@@ -60,3 +60,10 @@ export {
   selectRotatedSponsors,
   type SelectRotatedSponsorsOptions,
 } from "./core/rotation.js";
+
+export {
+  getKitzeProducts,
+  KITZE_PRODUCTS,
+  mergeSponsorsWithKitzeProducts,
+  type KitzeProduct,
+} from "./core/kitze-products.js";

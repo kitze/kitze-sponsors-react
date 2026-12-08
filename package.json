@@ -1,6 +1,6 @@
 {
   "name": "@kitze/sponsors-react",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Framework-agnostic React sponsor slots, rails, spotlight pills, and safe link helpers",
   "type": "module",
   "sideEffects": false,

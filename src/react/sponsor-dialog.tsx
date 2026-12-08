@@ -138,9 +138,22 @@ const DEFAULT_PLANS: SiteSponsorPlan[] = [
 const DEFAULT_NETWORK_SITES = [
   "kitze.io",
   "everyicon.dev",
-  "flavors.design",
   "gifs.so",
+  "flavors.design",
+  "tinkerer.club",
+  "sotto.to",
+  "zerotoshipped.com",
+  "glink.so",
+  "supermac.io",
+  "sizzy.co",
+  "dmx.to",
+  "justwrite.ink",
   "kanso.so",
+  "healthmaxx.app",
+  "pwn.watch",
+  "passlock.to",
+  "tubely.cc",
+  "artisto.so",
   "GitHub READMEs",
 ];
 
