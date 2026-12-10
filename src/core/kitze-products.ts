@@ -155,14 +155,44 @@ export const KITZE_PRODUCTS: readonly KitzeProduct[] = [
   },
 ];
 
+const SAFE_REF_TAG_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
 function normalizeHost(raw?: string): string {
   if (!raw) return "";
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/\/.*$/, "");
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : trimmed.startsWith("//")
+      ? `https:${trimmed}`
+      : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(withScheme);
+    return parsed.hostname
+      .toLowerCase()
+      .replace(/^www\./, "")
+      .replace(/\.+$/, "");
+  } catch {
+    return trimmed
+      .toLowerCase()
+      .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+      .replace(/[/?#].*$/, "")
+      .replace(/^.*@/, "")
+      .replace(/:\d+$/, "")
+      .replace(/^www\./, "")
+      .replace(/\.+$/, "");
+  }
+}
+
+function normalizeRefTag(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!SAFE_REF_TAG_RE.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
 }
 
 export function getKitzeProducts(options?: {
@@ -170,7 +200,7 @@ export function getKitzeProducts(options?: {
   refTag?: string;
 }): Sponsor[] {
   const skip = normalizeHost(options?.excludeDomain);
-  const refTag = options?.refTag?.trim();
+  const refTag = normalizeRefTag(options?.refTag);
   return KITZE_PRODUCTS.filter((p) => !skip || p.domain !== skip).map((p) => ({
     id: p.id,
     name: p.name,
