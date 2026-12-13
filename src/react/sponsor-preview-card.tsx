@@ -5,6 +5,7 @@ import {
   contrastRatio,
   DEFAULT_SPONSOR_ACCENT,
 } from "../core/accent.js";
+import { resolveSponsor } from "../core/types.js";
 import type { Sponsor } from "../core/types.js";
 import { SponsorSlot } from "./sponsor-slot.js";
 import { SpotlightPill } from "./spotlight-pill.js";
@@ -73,23 +74,27 @@ export function SponsorPreviewCard({
   className,
   style,
 }: SponsorPreviewCardProps) {
-  const trimmedName = sponsor.name?.trim() ?? "";
-  const trimmedTagline =
-    (sponsor.tagline ?? sponsor.description)?.trim() ?? "";
+  const resolvedDraft = resolveSponsor({
+    ...sponsor,
+    id: sponsor.id ?? "preview",
+    name: sponsor.name ?? "",
+  });
 
   const accentStyle = buildSponsorAccentStyle(
-    sponsor.accent,
-    sponsor.accentFg ?? sponsor.accent_fg,
+    resolvedDraft.accent,
+    resolvedDraft.accentFg,
     { fallbackAccent: defaultAccent }
   );
 
   const previewSponsor: Sponsor = {
     ...sponsor,
-    id: sponsor.id ?? "preview",
-    name: trimmedName.length > 0 ? trimmedName : placeholderName,
+    id: resolvedDraft.id,
+    name: resolvedDraft.name.length > 0 ? resolvedDraft.name : placeholderName,
     tagline:
-      trimmedTagline.length > 0 ? trimmedTagline : placeholderTagline,
-    url: sponsor.url ?? sponsor.href ?? "https://example.com",
+      resolvedDraft.tagline.length > 0
+        ? resolvedDraft.tagline
+        : placeholderTagline,
+    url: resolvedDraft.url ?? "https://example.com",
     accent: accentStyle["--ksr-accent"],
     accentFg: accentStyle["--ksr-accent-fg"],
     placement,

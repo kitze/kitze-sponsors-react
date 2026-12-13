@@ -5,6 +5,8 @@ import {
   buildSponsorAccentStyle,
   DEFAULT_DARK_FOREGROUND,
   DEFAULT_SPONSOR_ACCENT,
+  isGradientCssValue,
+  pickReadableForeground,
 } from "../core/accent.js";
 import {
   buildSponsorHref,
@@ -504,10 +506,20 @@ export function SponsorSlot({
     className
   );
 
+  const stripeOverlay =
+    "repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.06) 0 10px, transparent 10px 20px)";
+  const { background: openBackground, ...openStyleWithoutBackground } =
+    openStyle;
+  const openUsesGradient = isGradientCssValue(openBackground);
+
   const openCardStyle: CSSProperties = {
-    ...(openStyle as CSSProperties),
-    backgroundImage:
-      "repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.06) 0 10px, transparent 10px 20px)",
+    ...(openStyleWithoutBackground as CSSProperties),
+    ...(openUsesGradient
+      ? { backgroundImage: `${stripeOverlay}, ${openBackground}` }
+      : {
+          backgroundColor: openBackground,
+          backgroundImage: stripeOverlay,
+        }),
     position: "relative",
     display: "flex",
     flexDirection: "column",
@@ -530,7 +542,9 @@ export function SponsorSlot({
   };
 
   const footerBg = openStyle["--ksr-accent-fg"] ?? DEFAULT_DARK_FOREGROUND;
-  const footerFg = openStyle["--ksr-accent"] ?? DEFAULT_SPONSOR_ACCENT;
+  const footerFg = openUsesGradient
+    ? pickReadableForeground(footerBg)
+    : openBackground || DEFAULT_SPONSOR_ACCENT;
 
   const openContent = (
     <>

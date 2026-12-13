@@ -3,8 +3,9 @@ import type { CSSProperties, MouseEvent, MouseEventHandler, ReactNode } from "re
 
 import {
   accentTint,
+  buildSponsorAccentStyle,
   DEFAULT_SPONSOR_ACCENT,
-  normalizeHex,
+  resolveSolidAccentColor,
 } from "../core/accent.js";
 import {
   buildSponsorHref,
@@ -98,11 +99,16 @@ export function SpotlightPill({
   style,
 }: SpotlightPillProps) {
   const resolved = resolveSponsor(sponsor);
-  const resolvedAccent =
-    normalizeHex(resolved.accent) ??
-    resolved.accent ??
-    normalizeHex(defaultAccent) ??
-    DEFAULT_SPONSOR_ACCENT;
+  const accentStyle = buildSponsorAccentStyle(
+    resolved.accent,
+    resolved.accentFg,
+    { fallbackAccent: defaultAccent }
+  );
+  const resolvedAccent = accentStyle["--ksr-accent"];
+  const pillAccentColor = resolveSolidAccentColor(
+    resolvedAccent,
+    defaultAccent
+  );
 
   const safeLogoUrl = sanitizeAssetUrl(resolved.logoUrl);
   const [logoFailed, setLogoFailed] = useState(false);
@@ -162,8 +168,8 @@ export function SpotlightPill({
     textDecoration: "none",
     ...({
       "--ksr-accent": resolvedAccent,
-      "--ksr-accent-tint": accentTint(resolvedAccent, 16),
-      "--ksr-accent-ring": accentTint(resolvedAccent, 40),
+      "--ksr-accent-tint": accentTint(pillAccentColor, 16),
+      "--ksr-accent-ring": accentTint(pillAccentColor, 40),
     } as CSSProperties),
     ...style,
   };
@@ -188,9 +194,9 @@ export function SpotlightPill({
           borderRadius: "6px",
           fontSize: "10px",
           fontWeight: 700,
-          backgroundColor: accentTint(resolvedAccent, 16),
-          boxShadow: `inset 0 0 0 1px ${accentTint(resolvedAccent, 40)}`,
-          color: resolvedAccent,
+          backgroundColor: accentTint(pillAccentColor, 16),
+          boxShadow: `inset 0 0 0 1px ${accentTint(pillAccentColor, 40)}`,
+          color: pillAccentColor,
         }}
       >
         {icon !== undefined ? (
@@ -254,8 +260,8 @@ export function SpotlightPill({
             height: "18px",
             padding: "0 6px",
             borderRadius: "9999px",
-            backgroundColor: accentTint(resolvedAccent, 18),
-            color: resolvedAccent,
+            backgroundColor: accentTint(pillAccentColor, 18),
+            color: pillAccentColor,
             fontFamily: MONO_FONT,
             fontSize: "10px",
             fontWeight: 700,

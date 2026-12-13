@@ -157,7 +157,7 @@ export const KITZE_PRODUCTS: readonly KitzeProduct[] = [
 
 const SAFE_REF_TAG_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
-function normalizeHost(raw?: string): string {
+export function normalizeHost(raw?: string): string {
   if (!raw) return "";
   const trimmed = raw.trim();
   if (!trimmed) return "";
@@ -186,7 +186,7 @@ function normalizeHost(raw?: string): string {
   }
 }
 
-function normalizeRefTag(raw?: string): string | undefined {
+export function normalizeRefTag(raw?: string): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
   if (!SAFE_REF_TAG_RE.test(trimmed)) {
@@ -219,7 +219,10 @@ export function mergeSponsorsWithKitzeProducts(
   const products = getKitzeProducts(options);
   const seen = new Set(sponsors.map((s) => s.id));
   const extra = products.filter((p) => !seen.has(p.id));
-  const stride = Math.max(1, options?.everyN ?? 2);
+  const requestedStride = options?.everyN ?? 2;
+  const stride = Number.isFinite(requestedStride)
+    ? Math.max(1, Math.floor(requestedStride))
+    : 2;
   const out: Sponsor[] = [];
   let pi = 0;
   let hi = 0;

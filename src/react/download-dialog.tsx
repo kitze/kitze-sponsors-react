@@ -1,11 +1,22 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
+import { accentTint, resolveSolidAccentColor } from "../core/accent.js";
 import { DEFAULT_CREATOR_AVATAR_URL } from "../core/creator-avatar.js";
-import { KITZE_PRODUCTS } from "../core/kitze-products.js";
+import {
+  KITZE_PRODUCTS,
+  normalizeHost,
+  normalizeRefTag,
+} from "../core/kitze-products.js";
 import type { KitzeProduct } from "../core/kitze-products.js";
-import { buildSponsorHref, sanitizeSponsorUrl, SPONSOR_LINK_REL } from "../core/link.js";
+import {
+  buildSponsorHref,
+  sanitizeAssetUrl,
+  sanitizeSponsorUrl,
+  SPONSOR_LINK_REL,
+} from "../core/link.js";
 import { ArrowUpRightIcon } from "./icons.js";
+import { useModalDialog } from "./use-modal-dialog.js";
 
 export interface KitzeDownloadDialogProps {
   /** Controls modal visibility. */
@@ -110,16 +121,6 @@ function detectDarkMode(): boolean {
   );
 }
 
-function normalizeHost(raw?: string): string {
-  if (!raw) return "";
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/\/.*$/, "");
-}
-
 function DownloadArrowIcon({ size = 15 }: { size?: number }) {
   return (
     <svg
@@ -149,9 +150,14 @@ function ProductMark({
   logoUrl: string;
   isDark: boolean;
 }) {
+  const safeLogoUrl = sanitizeAssetUrl(logoUrl);
   const [failed, setFailed] = useState(false);
 
-  if (!logoUrl || failed) {
+  useEffect(() => {
+    setFailed(false);
+  }, [safeLogoUrl]);
+
+  if (!safeLogoUrl || failed) {
     return (
       <span
         aria-hidden="true"
@@ -176,7 +182,7 @@ function ProductMark({
 
   return (
     <img
-      src={logoUrl}
+      src={safeLogoUrl}
       alt=""
       width={38}
       height={38}
@@ -221,64 +227,91 @@ export function KitzeDownloadDialog({
   onDownloadClick,
 }: KitzeDownloadDialogProps) {
   const titleId = useId();
-  const safeDuration = Math.max(0, Math.floor(countdownSeconds));
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  const safeDuration = Number.isFinite(countdownSeconds)
+    ? Math.max(0, Math.floor(countdownSeconds))
+    : 5;
   const [remaining, setRemaining] = useState(safeDuration);
   const [isDark, setIsDark] = useState(
     theme === "dark" ? true : theme === "light" ? false : false
   );
   const [avatarFailed, setAvatarFailed] = useState(false);
 
+  const safeAvatarUrl = useMemo(() => {
+    if (!creatorAvatarUrl) return null;
+    if (creatorAvatarUrl === DEFAULT_CREATOR_AVATAR_URL) {
+      return DEFAULT_CREATOR_AVATAR_URL;
+    }
+    return sanitizeAssetUrl(creatorAvatarUrl);
+  }, [creatorAvatarUrl]);
+
+  const safeAccentColor = useMemo(
+    () => resolveSolidAccentColor(accentColor, "#4f46e5"),
+    [accentColor]
+  );
+
+  useModalDialog({
+    open,
+    onClose,
+    panelRef,
+    backdropRef,
+  });
+
   useEffect(() => {
     ensureDialogStyles();
   }, []);
 
   useEffect(() => {
+    setAvatarFailed(false);
+  }, [safeAvatarUrl]);
+
+  useEffect(() => {
     if (!open) return;
     setRemaining(safeDuration);
+  }, [open, safeDuration]);
+
+  useEffect(() => {
+    if (!open) return;
     if (theme === "auto") {
       setIsDark(detectDarkMode());
     } else {
       setIsDark(theme === "dark");
     }
-  }, [open, safeDuration, theme]);
+  }, [open, theme]);
+
+  const isReady = remaining <= 0;
 
   useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  useEffect(() => {
-    if (!open || remaining <= 0) return;
+    if (!open || isReady) return;
     const timer = window.setInterval(() => {
       setRemaining((c) => Math.max(0, c - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [open, remaining]);
+  }, [open, isReady]);
 
   const items = useMemo(() => {
     const source = products ?? KITZE_PRODUCTS;
     const skip = normalizeHost(excludeDomain);
-    const trimmedRef = refTag?.trim();
+    const validRef = normalizeRefTag(refTag);
     return source
       .filter((p) => !skip || normalizeHost(p.domain) !== skip)
       .map((p) => ({
         ...p,
-        href: trimmedRef ? (buildSponsorHref(p.url, { ref: trimmedRef }) ?? p.url) : p.url,
+        href: validRef
+          ? buildSponsorHref(p.url, { ref: validRef })
+          : sanitizeSponsorUrl(p.url),
       }));
   }, [products, excludeDomain, refTag]);
 
   const safeDownloadHref = useMemo(
-    () => sanitizeSponsorUrl(downloadUrl) ?? downloadUrl,
+    () => sanitizeSponsorUrl(downloadUrl, { allowRelative: true }),
     [downloadUrl]
   );
 
   if (!open) return null;
 
-  const isReady = remaining <= 0;
   const progressPct =
     safeDuration <= 0
       ? 100
@@ -356,6 +389,7 @@ export function KitzeDownloadDialog({
 
   return (
     <div
+      ref={backdropRef}
       className="ksr-dl-backdrop"
       style={overlayStyle}
       role="presentation"
@@ -364,11 +398,13 @@ export function KitzeDownloadDialog({
       }}
     >
       <div
+        ref={panelRef}
         className="ksr-dl-panel"
-        style={panelStyle}
+        style={{ ...panelStyle, outline: "none" }}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
       >
         {/* Pinned Download Header — ALWAYS visible */}
         <div
@@ -441,29 +477,53 @@ export function KitzeDownloadDialog({
               }}
             >
               {isReady ? (
-                <a
-                  href={safeDownloadHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => onDownloadClick?.()}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 8,
-                    padding: "10px 18px",
-                    borderRadius: 10,
-                    background: accentColor,
-                    color: "#ffffff",
-                    fontSize: 14,
-                    fontWeight: 600,
-                    textDecoration: "none",
-                    boxShadow: `0 6px 18px ${accentColor}40`,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  <DownloadArrowIcon size={15} />
-                  <span>{downloadLabel}</span>
-                </a>
+                safeDownloadHref ? (
+                  <a
+                    href={safeDownloadHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onDownloadClick?.()}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                      padding: "10px 18px",
+                      borderRadius: 10,
+                      background: safeAccentColor,
+                      color: "#ffffff",
+                      fontSize: 14,
+                      fontWeight: 600,
+                      textDecoration: "none",
+                      boxShadow: `0 6px 18px ${accentTint(safeAccentColor, 25)}`,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    <DownloadArrowIcon size={15} />
+                    <span>{downloadLabel}</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                      padding: "10px 18px",
+                      borderRadius: 10,
+                      border: "none",
+                      background: palette.disabledBtnBg,
+                      color: palette.disabledBtnText,
+                      fontSize: 14,
+                      fontWeight: 600,
+                      cursor: "not-allowed",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    <DownloadArrowIcon size={15} />
+                    <span>Download unavailable</span>
+                  </button>
+                )
               ) : (
                 <button
                   type="button"
@@ -528,7 +588,7 @@ export function KitzeDownloadDialog({
               style={{
                 height: "100%",
                 width: `${progressPct}%`,
-                background: accentColor,
+                background: safeAccentColor,
                 transition: "width 950ms linear",
               }}
             />
@@ -554,9 +614,9 @@ export function KitzeDownloadDialog({
               color: palette.muted,
             }}
           >
-            {creatorAvatarUrl && !avatarFailed ? (
+            {safeAvatarUrl && !avatarFailed ? (
               <img
-                src={creatorAvatarUrl}
+                src={safeAvatarUrl}
                 alt={creatorName}
                 width={22}
                 height={22}
@@ -576,70 +636,99 @@ export function KitzeDownloadDialog({
           </div>
 
           <div className="ksr-dl-grid">
-            {items.map((product) => (
-              <a
-                key={product.id}
-                href={product.href}
-                target="_blank"
-                rel={SPONSOR_LINK_REL}
-                className="ksr-dl-card"
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: 12,
-                  padding: 12,
-                  borderRadius: 12,
-                  border: `1px solid ${palette.cardBorder}`,
-                  background: palette.cardBg,
-                  textDecoration: "none",
-                  color: "inherit",
-                  minWidth: 0,
-                }}
-              >
-                <ProductMark
-                  name={product.name}
-                  logoUrl={product.logoUrl}
-                  isDark={isDark}
-                />
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 6,
-                    }}
-                  >
-                    <span
+            {items.map((product) => {
+              const cardStyle: CSSProperties = {
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 12,
+                padding: 12,
+                borderRadius: 12,
+                border: `1px solid ${palette.cardBorder}`,
+                background: palette.cardBg,
+                textDecoration: "none",
+                color: "inherit",
+                minWidth: 0,
+              };
+              const cardInner = (
+                <>
+                  <ProductMark
+                    name={product.name}
+                    logoUrl={product.logoUrl}
+                    isDark={isDark}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
                       style={{
-                        fontSize: 14,
-                        fontWeight: 600,
-                        color: palette.text,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 6,
                       }}
                     >
-                      {product.name}
-                    </span>
-                    <span style={{ color: palette.subtle, flexShrink: 0, display: "inline-flex" }}>
-                      <ArrowUpRightIcon size={13} />
-                    </span>
+                      <span
+                        style={{
+                          fontSize: 14,
+                          fontWeight: 600,
+                          color: palette.text,
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {product.name}
+                      </span>
+                      {product.href ? (
+                        <span
+                          style={{
+                            color: palette.subtle,
+                            flexShrink: 0,
+                            display: "inline-flex",
+                          }}
+                        >
+                          <ArrowUpRightIcon size={13} />
+                        </span>
+                      ) : null}
+                    </div>
+                    <p
+                      className="ksr-dl-clamp-2"
+                      style={{
+                        margin: "3px 0 0",
+                        fontSize: 12,
+                        lineHeight: 1.45,
+                        color: palette.muted,
+                      }}
+                    >
+                      {product.tagline}
+                    </p>
                   </div>
-                  <p
-                    className="ksr-dl-clamp-2"
-                    style={{
-                      margin: "3px 0 0",
-                      fontSize: 12,
-                      lineHeight: 1.45,
-                      color: palette.muted,
-                    }}
+                </>
+              );
+
+              if (!product.href) {
+                return (
+                  <div
+                    key={product.id}
+                    className="ksr-dl-card"
+                    style={cardStyle}
                   >
-                    {product.tagline}
-                  </p>
-                </div>
-              </a>
-            ))}
+                    {cardInner}
+                  </div>
+                );
+              }
+
+              return (
+                <a
+                  key={product.id}
+                  href={product.href}
+                  target="_blank"
+                  rel={SPONSOR_LINK_REL}
+                  className="ksr-dl-card"
+                  style={cardStyle}
+                >
+                  {cardInner}
+                </a>
+              );
+            })}
           </div>
         </div>
       </div>

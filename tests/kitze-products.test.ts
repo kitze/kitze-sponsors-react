@@ -58,4 +58,27 @@ describe("kitze-products catalog helpers", () => {
     expect(merged.some((s) => s.id === "kitze-glink")).toBe(false);
     expect(merged[1]?.url).toContain("?ref=glink");
   });
+
+  it.each([
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    0,
+    -3,
+    0.5,
+    2.9,
+  ])(
+    "terminates and preserves every original sponsor once when everyN is %s",
+    (everyN) => {
+      const paid = [
+        { id: "p1", name: "Paid 1", url: "https://p1.example" },
+        { id: "p2", name: "Paid 2", url: "https://p2.example" },
+        { id: "p3", name: "Paid 3", url: "https://p3.example" },
+      ];
+      const merged = mergeSponsorsWithKitzeProducts(paid, { everyN });
+      const paidIds = merged.filter((s) => s.id.startsWith("p")).map((s) => s.id);
+      expect(paidIds).toEqual(["p1", "p2", "p3"]);
+      expect(merged.length).toBe(paid.length + KITZE_PRODUCTS.length);
+    }
+  );
 });

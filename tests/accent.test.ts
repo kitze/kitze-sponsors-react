@@ -115,5 +115,11 @@ describe("sponsor contrast and color helpers", () => {
     );
     expect(sanitized.background).toBe(DEFAULT_SPONSOR_ACCENT);
     expect(sanitized.color).toBe(DEFAULT_DARK_FOREGROUND);
+
+    const gradientFgRejected = buildSponsorAccentStyle(
+      "#111827",
+      "linear-gradient(90deg, #fff, #000)"
+    );
+    expect(gradientFgRejected.color).toBe(DEFAULT_LIGHT_FOREGROUND);
   });
 });

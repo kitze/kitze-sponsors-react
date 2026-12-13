@@ -58,4 +58,17 @@ describe("sponsor rotation helpers", () => {
       "c",
     ]);
   });
+
+  it("preserves explicit undefined entries in generic arrays including repeated selections", () => {
+    const sparse: (string | undefined)[] = ["A", undefined, "B"];
+    expect(selectRotatedSponsors(sparse, 3, 0)).toEqual(["A", undefined, "B"]);
+    expect(selectRotatedSponsors(sparse, 3, 1)).toEqual([undefined, "B", "A"]);
+    expect(selectRotatedSponsors(sparse, 5, 1, { repeat: true })).toEqual([
+      undefined,
+      "B",
+      "A",
+      undefined,
+      "B",
+    ]);
+  });
 });

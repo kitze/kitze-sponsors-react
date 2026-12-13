@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 
-import { sanitizeAssetUrl } from "../core/link.js";
+import { sanitizeAssetUrl, sanitizeSponsorUrl } from "../core/link.js";
 import type {
   SponsorCreativeInput,
   SponsorSetupState,
@@ -46,12 +46,69 @@ function initialsOf(name: string): string {
   return ((first[0] ?? "") + (second[0] ?? "")).toUpperCase();
 }
 
+const TERMINAL_STATUSES = new Set([
+  "expired",
+  "canceled",
+  "rejected",
+  "refund_required",
+]);
+
+function isNullableOptionalString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+function isValidSponsorSetupState(
+  value: unknown,
+  expectedBookingId: string
+): value is SponsorSetupState {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.bookingId === "string" &&
+    v.bookingId === expectedBookingId &&
+    typeof v.status === "string" &&
+    typeof v.paid === "boolean" &&
+    typeof v.configured === "boolean" &&
+    typeof v.duration === "string" &&
+    typeof v.siteName === "string" &&
+    typeof v.siteDomain === "string" &&
+    typeof v.name === "string" &&
+    typeof v.tagline === "string" &&
+    typeof v.url === "string" &&
+    isNullableOptionalString(v.logoUrl) &&
+    isNullableOptionalString(v.badge)
+  );
+}
+
+async function readErrorMessage(
+  res: Response,
+  fallback: string
+): Promise<string> {
+  const body = (await res.json().catch(() => null)) as {
+    message?: unknown;
+    error?: unknown;
+  } | null;
+  if (body && typeof body.message === "string" && body.message.trim()) {
+    return body.message;
+  }
+  if (body && typeof body.error === "string" && body.error.trim()) {
+    return body.error;
+  }
+  return fallback;
+}
+
 /**
  * Reusable post-checkout ad configuration page/form:
  * lets buyers enter their project title, tagline, destination URL, and icon URL
  * with live side-by-side Rail & Grid Square previews, then publishes live immediately.
  */
-export function KitzeSponsorSetup({
+export function KitzeSponsorSetup(props: KitzeSponsorSetupProps) {
+  return <SponsorSetupForm key={props.bookingId} {...props} />;
+}
+
+function SponsorSetupForm({
   bookingId,
   token,
   checkoutId,
@@ -63,6 +120,8 @@ export function KitzeSponsorSetup({
   const [state, setState] = useState<SponsorSetupState | null>(initialState);
   const [loading, setLoading] = useState(!initialState);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [pollExhausted, setPollExhausted] = useState(false);
+  const [pollTrigger, setPollTrigger] = useState(0);
 
   const [name, setName] = useState(initialState?.name ?? "");
   const [tagline, setTagline] = useState(initialState?.tagline ?? "");
@@ -73,62 +132,181 @@ export function KitzeSponsorSetup({
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
 
+  const mountedRef = useRef(true);
+  const requestGenRef = useRef(0);
+  const pollTimerRef = useRef<number | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const hydratedFieldsRef = useRef(Boolean(initialState));
+  const dirtyFieldsRef = useRef({
+    name: false,
+    tagline: false,
+    url: false,
+    logoUrl: false,
+  });
+  const prevInitialStateRef = useRef(initialState);
+  const delayNextPollRef = useRef(false);
+
+  const clearPendingPoll = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+  }, []);
+
+  const hydrateFieldsFromServer = useCallback((data: SponsorSetupState) => {
+    if (hydratedFieldsRef.current) return;
+    hydratedFieldsRef.current = true;
+    if (!dirtyFieldsRef.current.name) setName(data.name || "");
+    if (!dirtyFieldsRef.current.tagline) setTagline(data.tagline || "");
+    if (!dirtyFieldsRef.current.url) setUrl(data.url || "");
+    if (!dirtyFieldsRef.current.logoUrl) setLogoUrl(data.logoUrl || "");
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestGenRef.current += 1;
+      clearPendingPoll();
+    };
+  }, [clearPendingPoll]);
+
   useEffect(() => {
     setLogoFailed(false);
   }, [logoUrl]);
 
+  // Synchronize updated initialState for the same booking without overwriting dirty fields
   useEffect(() => {
-    if (initialState && initialState.paid) {
+    if (initialState === prevInitialStateRef.current) {
       return;
     }
+    prevInitialStateRef.current = initialState;
+    if (!initialState) {
+      return;
+    }
+    setState(initialState);
+    setLoading(false);
+    setLoadError(null);
+    if (initialState.paid || TERMINAL_STATUSES.has(initialState.status)) {
+      setPollExhausted(false);
+      clearPendingPoll();
+    }
+    hydrateFieldsFromServer(initialState);
+  }, [initialState, clearPendingPoll, hydrateFieldsFromServer]);
+
+  useEffect(() => {
+    if (
+      pollTrigger === 0 &&
+      initialState &&
+      (initialState.paid || TERMINAL_STATUSES.has(initialState.status))
+    ) {
+      return;
+    }
+
     let cancelled = false;
-    let pollTimer: number | null = null;
     let attempts = 0;
+    const shouldDelayStart = delayNextPollRef.current;
+    delayNextPollRef.current = false;
+
+    setPollExhausted(false);
 
     const fetchState = async () => {
+      const reqGen = ++requestGenRef.current;
+      clearPendingPoll();
+      const controller =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      pollAbortRef.current = controller;
+
       try {
         const qs = new URLSearchParams({ token });
         if (checkoutId) qs.set("checkout_id", checkoutId);
         const res = await fetch(
           `${apiBase}/${encodeURIComponent(bookingId)}?${qs.toString()}`,
-          { credentials: "same-origin", headers: { Accept: "application/json" } }
+          {
+            credentials: "same-origin",
+            headers: { Accept: "application/json" },
+            signal: controller?.signal,
+          }
         );
-        const data = (await res.json().catch(() => ({}))) as SponsorSetupState & {
-          message?: string;
-        };
         if (!res.ok) {
-          throw new Error(data.message || "Could not load sponsor setup link.");
+          throw new Error(
+            await readErrorMessage(res, "Could not load sponsor setup link.")
+          );
         }
-        if (cancelled) return;
+        let raw: unknown;
+        try {
+          raw = await res.json();
+        } catch {
+          throw new Error(
+            "Received an invalid response from the sponsor setup API."
+          );
+        }
+        if (!isValidSponsorSetupState(raw, bookingId)) {
+          throw new Error("Received an incomplete sponsor setup response.");
+        }
+        const data = raw;
+        if (cancelled || !mountedRef.current || reqGen !== requestGenRef.current) {
+          return;
+        }
         setState(data);
         setLoading(false);
-        setName((prev) => (prev ? prev : data.name || ""));
-        setTagline((prev) => (prev ? prev : data.tagline || ""));
-        setUrl((prev) => (prev ? prev : data.url || ""));
-        setLogoUrl((prev) => (prev ? prev : data.logoUrl || ""));
+        setLoadError(null);
+        hydrateFieldsFromServer(data);
 
-        if (!data.paid && attempts < 6) {
+        if (data.paid || TERMINAL_STATUSES.has(data.status)) {
+          setPollExhausted(false);
+        } else if (attempts < 6) {
           attempts += 1;
-          pollTimer = window.setTimeout(() => {
+          pollTimerRef.current = window.setTimeout(() => {
+            pollTimerRef.current = null;
             void fetchState();
           }, 2500);
+        } else {
+          setPollExhausted(true);
         }
       } catch (err) {
-        if (!cancelled) {
-          setLoadError(
-            err instanceof Error ? err.message : "Invalid sponsor setup link."
-          );
-          setLoading(false);
+        if (cancelled || !mountedRef.current || reqGen !== requestGenRef.current) {
+          return;
+        }
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setLoadError(
+          err instanceof Error ? err.message : "Invalid sponsor setup link."
+        );
+        setLoading(false);
+      } finally {
+        if (pollAbortRef.current === controller) {
+          pollAbortRef.current = null;
         }
       }
     };
 
-    void fetchState();
+    if (shouldDelayStart) {
+      pollTimerRef.current = window.setTimeout(() => {
+        pollTimerRef.current = null;
+        void fetchState();
+      }, 2500);
+    } else {
+      void fetchState();
+    }
+
     return () => {
       cancelled = true;
-      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      clearPendingPoll();
     };
-  }, [apiBase, bookingId, token, checkoutId, initialState]);
+  }, [
+    apiBase,
+    bookingId,
+    token,
+    checkoutId,
+    initialState,
+    pollTrigger,
+    clearPendingPoll,
+    hydrateFieldsFromServer,
+  ]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -143,6 +321,8 @@ export function KitzeSponsorSetup({
       logoUrl: logoUrl.trim() || undefined,
     };
 
+    const saveGen = ++requestGenRef.current;
+    clearPendingPoll();
     setSaving(true);
     try {
       let updated: SponsorSetupState;
@@ -164,29 +344,146 @@ export function KitzeSponsorSetup({
             body: JSON.stringify(payload),
           }
         );
-        const data = (await res.json().catch(() => ({}))) as SponsorSetupState & {
-          message?: string;
-        };
         if (!res.ok) {
-          throw new Error(data.message || "Could not save sponsor ad.");
+          throw new Error(
+            await readErrorMessage(res, "Could not save sponsor ad.")
+          );
         }
-        updated = data;
+        let raw: unknown;
+        try {
+          raw = await res.json();
+        } catch {
+          throw new Error(
+            "Received an invalid response while saving sponsor ad."
+          );
+        }
+        if (!isValidSponsorSetupState(raw, bookingId)) {
+          throw new Error("Received an incomplete save response.");
+        }
+        updated = raw;
       }
+
+      if (!mountedRef.current || saveGen !== requestGenRef.current) {
+        return;
+      }
+
       setState(updated);
       setSavedSuccess(true);
+
+      if (updated.paid || TERMINAL_STATUSES.has(updated.status)) {
+        setPollExhausted(false);
+      } else {
+        delayNextPollRef.current = true;
+        setPollTrigger((n) => n + 1);
+      }
     } catch (err) {
+      if (!mountedRef.current || saveGen !== requestGenRef.current) {
+        return;
+      }
       setSaveError(
         err instanceof Error ? err.message : "Could not save sponsor ad."
       );
     } finally {
-      setSaving(false);
+      if (mountedRef.current && saveGen === requestGenRef.current) {
+        setSaving(false);
+      }
     }
   };
 
+  const handleRetryPaymentCheck = () => {
+    delayNextPollRef.current = false;
+    setPollTrigger((n) => n + 1);
+  };
+
+  const safeHomeHref = sanitizeSponsorUrl(homeHref, { allowRelative: true }) ?? "/";
   const safeLogo = !logoFailed ? sanitizeAssetUrl(logoUrl) : null;
   const previewName = name.trim() || "Your Product";
   const previewTagline =
     tagline.trim() || "Short punchy description shown to builders.";
+
+  const status = state?.status;
+  const isPublished = Boolean(
+    state?.paid && state.configured && status === "active"
+  );
+  const isTerminal = Boolean(status && TERMINAL_STATUSES.has(status));
+
+  const statusBadge: {
+    label: string;
+    bg: string;
+    color: string;
+    showRetry: boolean;
+  } = (() => {
+    if (isPublished) {
+      return {
+        label: "Paid & Active ✓",
+        bg: "rgba(16,185,129,0.16)",
+        color: "#10b981",
+        showRetry: false,
+      };
+    }
+    if (status === "expired") {
+      return {
+        label: "Expired",
+        bg: "rgba(239,68,68,0.16)",
+        color: "#ef4444",
+        showRetry: false,
+      };
+    }
+    if (status === "canceled") {
+      return {
+        label: "Canceled",
+        bg: "rgba(239,68,68,0.16)",
+        color: "#ef4444",
+        showRetry: false,
+      };
+    }
+    if (status === "rejected") {
+      return {
+        label: "Rejected",
+        bg: "rgba(239,68,68,0.16)",
+        color: "#ef4444",
+        showRetry: false,
+      };
+    }
+    if (status === "refund_required") {
+      return {
+        label: "Refund required",
+        bg: "rgba(239,68,68,0.16)",
+        color: "#ef4444",
+        showRetry: false,
+      };
+    }
+    if (state?.paid && !state.configured) {
+      return {
+        label: "Paid · Setup needed",
+        bg: "rgba(79,70,229,0.16)",
+        color: "#6366f1",
+        showRetry: false,
+      };
+    }
+    if (state?.paid && status !== "active") {
+      return {
+        label: "Paid · Pending activation",
+        bg: "rgba(245,158,11,0.16)",
+        color: "#f59e0b",
+        showRetry: false,
+      };
+    }
+    if (pollExhausted) {
+      return {
+        label: "Payment pending",
+        bg: "rgba(245,158,11,0.16)",
+        color: "#f59e0b",
+        showRetry: true,
+      };
+    }
+    return {
+      label: "Confirming Polar payment...",
+      bg: "rgba(245,158,11,0.16)",
+      color: "#f59e0b",
+      showRetry: false,
+    };
+  })();
 
   const cardStyle: CSSProperties = {
     borderRadius: "16px",
@@ -234,7 +531,7 @@ export function KitzeSponsorSetup({
         <p style={{ margin: "0 0 16px", fontSize: "14px", opacity: 0.85 }}>
           {loadError}
         </p>
-        <a href={homeHref} style={{ fontSize: "13px", fontWeight: 600 }}>
+        <a href={safeHomeHref} style={{ fontSize: "13px", fontWeight: 600 }}>
           ← Return home
         </a>
       </div>
@@ -277,20 +574,38 @@ export function KitzeSponsorSetup({
           </p>
         </div>
 
-        <span
-          style={{
-            padding: "6px 12px",
-            borderRadius: "999px",
-            fontSize: "12px",
-            fontWeight: 700,
-            backgroundColor: state?.paid
-              ? "rgba(16,185,129,0.16)"
-              : "rgba(245,158,11,0.16)",
-            color: state?.paid ? "#10b981" : "#f59e0b",
-          }}
-        >
-          {state?.paid ? "Paid & Active ✓" : "Confirming Polar payment..."}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <span
+            style={{
+              padding: "6px 12px",
+              borderRadius: "999px",
+              fontSize: "12px",
+              fontWeight: 700,
+              backgroundColor: statusBadge.bg,
+              color: statusBadge.color,
+            }}
+          >
+            {statusBadge.label}
+          </span>
+          {statusBadge.showRetry && (
+            <button
+              type="button"
+              onClick={handleRetryPaymentCheck}
+              style={{
+                padding: "5px 10px",
+                borderRadius: "999px",
+                border: "1px solid var(--border, rgba(128,128,128,0.35))",
+                backgroundColor: "transparent",
+                color: "inherit",
+                fontSize: "12px",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Check payment status
+            </button>
+          )}
+        </div>
       </div>
 
       <div
@@ -313,7 +628,10 @@ export function KitzeSponsorSetup({
               required
               maxLength={60}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                dirtyFieldsRef.current.name = true;
+                setName(e.target.value);
+              }}
               placeholder="Acme Dev"
               style={inputStyle}
             />
@@ -335,7 +653,10 @@ export function KitzeSponsorSetup({
               maxLength={160}
               rows={3}
               value={tagline}
-              onChange={(e) => setTagline(e.target.value)}
+              onChange={(e) => {
+                dirtyFieldsRef.current.tagline = true;
+                setTagline(e.target.value);
+              }}
               placeholder="Fast, developer-first tool that saves hours every week."
               style={{
                 ...inputStyle,
@@ -352,7 +673,10 @@ export function KitzeSponsorSetup({
               type="url"
               required
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
+              onChange={(e) => {
+                dirtyFieldsRef.current.url = true;
+                setUrl(e.target.value);
+              }}
               placeholder="https://acme.dev"
               style={inputStyle}
             />
@@ -365,7 +689,10 @@ export function KitzeSponsorSetup({
             <input
               type="url"
               value={logoUrl}
-              onChange={(e) => setLogoUrl(e.target.value)}
+              onChange={(e) => {
+                dirtyFieldsRef.current.logoUrl = true;
+                setLogoUrl(e.target.value);
+              }}
               placeholder="https://acme.dev/icon-512.png"
               style={inputStyle}
             />
@@ -403,12 +730,16 @@ export function KitzeSponsorSetup({
               }}
             >
               <span>
-                {state?.paid
+                {isPublished
                   ? "Published live!"
-                  : "Saved! Will publish automatically once payment settles."}
+                  : isTerminal
+                    ? `Saved! This booking is ${status} and is not live.`
+                    : state?.paid
+                      ? "Saved! Your ad will go live once this booking is active."
+                      : "Saved! Will publish automatically once payment settles."}
               </span>
               <a
-                href={homeHref}
+                href={safeHomeHref}
                 style={{ fontWeight: 700, color: "inherit", textDecoration: "underline" }}
               >
                 View site →
@@ -433,9 +764,11 @@ export function KitzeSponsorSetup({
           >
             {saving
               ? "Saving..."
-              : state?.configured
+              : isPublished
                 ? "Update Live Ad"
-                : "Publish Sponsor Ad"}
+                : state?.configured
+                  ? "Update Ad"
+                  : "Publish Sponsor Ad"}
           </button>
         </form>
 

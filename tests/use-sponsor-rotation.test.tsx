@@ -1,4 +1,5 @@
-import { act, renderHook } from "@testing-library/react";
+import { Suspense, startTransition } from "react";
+import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getDeterministicStartIndex } from "../src/core.js";
@@ -226,5 +227,105 @@ describe("useSponsorRotation", () => {
 
     act(() => vi.advanceTimersByTime(1000));
     expect(result.current.index).toBe(1);
+  });
+
+  it("tracks hover and focus independently so one clearing does not cancel the other", () => {
+    vi.useFakeTimers();
+    mockMatchMedia(false);
+
+    const { result } = renderHook(() =>
+      useSponsorRotation(SPONSORS, { intervalMs: 1000 })
+    );
+
+    // Order 1: hover -> focus -> mouseLeave -> must remain paused until blur
+    act(() => result.current.pauseHandlers.onMouseEnter());
+    act(() => result.current.pauseHandlers.onFocus());
+    act(() => result.current.pauseHandlers.onMouseLeave());
+    expect(result.current.isPaused).toBe(true);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(result.current.index).toBe(0);
+
+    act(() => result.current.pauseHandlers.onBlur());
+    expect(result.current.isPaused).toBe(false);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(result.current.index).toBe(1);
+
+    // Order 2: focus -> hover -> blur -> must remain paused until mouseLeave
+    act(() => result.current.pauseHandlers.onFocus());
+    act(() => result.current.pauseHandlers.onMouseEnter());
+    act(() => result.current.pauseHandlers.onBlur());
+    expect(result.current.isPaused).toBe(true);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(result.current.index).toBe(1);
+
+    act(() => result.current.pauseHandlers.onMouseLeave());
+    expect(result.current.isPaused).toBe(false);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(result.current.index).toBe(2);
+  });
+
+  it("does not expose uncommitted concurrent-render callbacks to active timers", () => {
+    vi.useFakeTimers();
+    mockMatchMedia(false);
+
+    const committedOnRotate = vi.fn();
+    const uncommittedOnRotate = vi.fn();
+    let resolveSuspense!: () => void;
+    const pendingPromise = new Promise<void>((resolve) => {
+      resolveSuspense = resolve;
+    });
+
+    function SuspendableChild({ shouldSuspend }: { shouldSuspend: boolean }) {
+      if (shouldSuspend) {
+        throw pendingPromise;
+      }
+      return null;
+    }
+
+    function Harness({
+      shouldSuspend,
+      onRotate,
+    }: {
+      shouldSuspend: boolean;
+      onRotate: (nextIndex: number) => void;
+    }) {
+      const { index } = useSponsorRotation(SPONSORS, {
+        intervalMs: 1000,
+        onRotate,
+      });
+      return (
+        <div>
+          <span data-testid="idx">{index}</span>
+          <SuspendableChild shouldSuspend={shouldSuspend} />
+        </div>
+      );
+    }
+
+    const { rerender } = render(
+      <Suspense fallback={<div>loading</div>}>
+        <Harness shouldSuspend={false} onRotate={committedOnRotate} />
+      </Suspense>
+    );
+
+    // Start a concurrent transition that renders Harness with uncommittedOnRotate and then suspends
+    act(() => {
+      startTransition(() => {
+        rerender(
+          <Suspense fallback={<div>loading</div>}>
+            <Harness shouldSuspend={true} onRotate={uncommittedOnRotate} />
+          </Suspense>
+        );
+      });
+    });
+
+    // While the transition is still suspended, the committed interval ticks
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(committedOnRotate).toHaveBeenCalledWith(1);
+    expect(uncommittedOnRotate).not.toHaveBeenCalled();
+
+    resolveSuspense();
   });
 });

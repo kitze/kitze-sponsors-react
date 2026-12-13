@@ -65,4 +65,28 @@ describe("<SponsorPreviewCard />", () => {
     expect(screen.getByText("Kanso")).toBeInTheDocument();
     expect(screen.getByText("Keyboard-first workspace")).toBeInTheDocument();
   });
+
+  it("matches canonical alias resolution when canonical fields are empty or whitespace", () => {
+    const { container } = render(
+      <SponsorPreviewCard
+        sponsor={{
+          name: "AliasCo",
+          tagline: "",
+          description: "Fallback description from alias",
+          accent: "#111827",
+          accentFg: "   ",
+          accent_fg: "#facc15",
+        }}
+        placement="grid"
+      />
+    );
+
+    expect(
+      screen.getByText("Fallback description from alias")
+    ).toBeInTheDocument();
+    const slot = container.querySelector(
+      '[data-sponsor-slot="booked"]'
+    ) as HTMLElement;
+    expect(slot).toHaveStyle({ color: "rgb(250, 204, 21)" });
+  });
 });

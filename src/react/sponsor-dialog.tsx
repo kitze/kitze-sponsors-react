@@ -1,8 +1,12 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
 import { DEFAULT_CREATOR_AVATAR_URL } from "../core/creator-avatar.js";
-import { sanitizeSponsorUrl, SPONSOR_LINK_REL } from "../core/link.js";
+import {
+  sanitizeAssetUrl,
+  sanitizeSponsorUrl,
+  SPONSOR_LINK_REL,
+} from "../core/link.js";
 import type {
   SiteCheckoutResponse,
   SiteSponsorInfo,
@@ -10,6 +14,7 @@ import type {
   SponsorInterval,
 } from "../core/types.js";
 import { ArrowUpRightIcon } from "./icons.js";
+import { useModalDialog } from "./use-modal-dialog.js";
 
 export interface KitzeSponsorDialogProps {
   /** Controls modal visibility. */
@@ -116,6 +121,13 @@ function detectDarkMode(): boolean {
   );
 }
 
+function resolveSafeAvatarUrl(url?: string): string {
+  if (!url || url === DEFAULT_CREATOR_AVATAR_URL) {
+    return DEFAULT_CREATOR_AVATAR_URL;
+  }
+  return sanitizeAssetUrl(url) ?? DEFAULT_CREATOR_AVATAR_URL;
+}
+
 const DEFAULT_PLANS: SiteSponsorPlan[] = [
   {
     interval: "yearly",
@@ -179,6 +191,11 @@ export function KitzeSponsorDialog({
   initialStep = "choose",
 }: KitzeSponsorDialogProps) {
   const titleId = useId();
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const checkoutGenRef = useRef(0);
+  const checkoutAbortRef = useRef<AbortController | null>(null);
+
   const [step, setStep] = useState<"choose" | "plan">(initialStep);
   const [selectedInterval, setSelectedInterval] =
     useState<SponsorInterval>("yearly");
@@ -188,16 +205,25 @@ export function KitzeSponsorDialog({
   const [isDark, setIsDark] = useState(true);
 
   const effectivePlans = useMemo(
-    () => (plans && plans.length > 0 ? plans : DEFAULT_PLANS),
+    () => (plans ?? DEFAULT_PLANS).filter((plan) => plan.enabled),
     [plans]
   );
+
+  const hasEnabledPlans = effectivePlans.length > 0;
 
   const lowestMonthlyLabel = useMemo(() => {
     const mins = effectivePlans
       .map((p) => p.monthlyEquivCents)
-      .filter((v) => v > 0);
-    if (mins.length === 0) return "$69/mo";
-    return `$${Math.round(Math.min(...mins) / 100)}/mo`;
+      .filter((v) => Number.isFinite(v) && v > 0);
+    if (mins.length === 0) return null;
+    const cents = Math.min(...mins);
+    const amount = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(cents / 100);
+    return `${amount}/mo`;
   }, [effectivePlans]);
 
   const activePlan = useMemo(
@@ -209,31 +235,39 @@ export function KitzeSponsorDialog({
 
   const safeNetworkHref =
     sanitizeSponsorUrl(networkCheckoutUrl) ?? "https://www.kitze.io/sponsors";
+  const safeAvatarUrl = resolveSafeAvatarUrl(creatorAvatarUrl);
+
+  useModalDialog({
+    open,
+    onClose,
+    panelRef,
+    backdropRef,
+  });
 
   useEffect(() => {
     ensureDialogStyles();
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      checkoutGenRef.current += 1;
+      checkoutAbortRef.current?.abort();
+      checkoutAbortRef.current = null;
+      return;
+    }
     setStep(initialStep);
     setError(null);
     setSubmitting(false);
     setIsDark(detectDarkMode());
+  }, [open, initialStep]);
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+  useEffect(() => {
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = prevOverflow;
+      checkoutGenRef.current += 1;
+      checkoutAbortRef.current?.abort();
+      checkoutAbortRef.current = null;
     };
-  }, [open, initialStep, onClose]);
+  }, []);
 
   if (!open) {
     return null;
@@ -278,12 +312,23 @@ export function KitzeSponsorDialog({
       return;
     }
 
+    if (!activePlan) {
+      setError("No single-site sponsorship plans are currently available.");
+      return;
+    }
+
+    const requestGen = ++checkoutGenRef.current;
+    checkoutAbortRef.current?.abort();
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
+    checkoutAbortRef.current = controller;
+
     setSubmitting(true);
     try {
       let result: SiteCheckoutResponse;
       if (onStartCheckout) {
         result = await onStartCheckout({
-          interval: selectedInterval,
+          interval: activePlan.interval,
           email: email.trim() || undefined,
         });
       } else {
@@ -300,8 +345,9 @@ export function KitzeSponsorDialog({
           method: "POST",
           credentials: "same-origin",
           headers,
+          signal: controller?.signal,
           body: JSON.stringify({
-            interval: selectedInterval,
+            interval: activePlan.interval,
             email: email.trim() || undefined,
           }),
         });
@@ -316,12 +362,28 @@ export function KitzeSponsorDialog({
         result = data as SiteCheckoutResponse;
       }
 
-      window.location.assign(result.checkoutUrl);
+      if (requestGen !== checkoutGenRef.current) {
+        return;
+      }
+
+      const safeCheckoutUrl = sanitizeSponsorUrl(result.checkoutUrl);
+      if (!safeCheckoutUrl) {
+        throw new Error("Received an invalid Polar checkout URL.");
+      }
+
+      window.location.assign(safeCheckoutUrl);
     } catch (err) {
+      if (requestGen !== checkoutGenRef.current) {
+        return;
+      }
       setError(
         err instanceof Error ? err.message : "Could not start Polar checkout."
       );
       setSubmitting(false);
+    } finally {
+      if (checkoutAbortRef.current === controller) {
+        checkoutAbortRef.current = null;
+      }
     }
   };
 
@@ -366,9 +428,8 @@ export function KitzeSponsorDialog({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
+      ref={backdropRef}
+      role="presentation"
       className="ksr-dialog-backdrop"
       style={backdropStyle}
       onClick={(e) => {
@@ -377,7 +438,15 @@ export function KitzeSponsorDialog({
         }
       }}
     >
-      <div className="ksr-dialog-panel" style={panelStyle}>
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="ksr-dialog-panel"
+        style={{ ...panelStyle, outline: "none" }}
+      >
         {/* Close Button */}
         <button
           type="button"
@@ -415,7 +484,7 @@ export function KitzeSponsorDialog({
           }}
         >
           <img
-            src={creatorAvatarUrl || DEFAULT_CREATOR_AVATAR_URL}
+            src={safeAvatarUrl}
             alt={creatorName}
             width={56}
             height={56}
@@ -487,16 +556,18 @@ export function KitzeSponsorDialog({
             <button
               type="button"
               className="ksr-choice-card"
+              disabled={!hasEnabledPlans}
               onClick={() => setStep("plan")}
               style={{
                 width: "100%",
                 textAlign: "left",
                 borderRadius: "16px",
-                border: `1.5px solid ${palette.borderStrong}`,
+                border: `1.5px solid ${hasEnabledPlans ? palette.borderStrong : palette.border}`,
                 backgroundColor: palette.surface,
                 color: palette.fg,
                 padding: "18px",
-                cursor: "pointer",
+                cursor: hasEnabledPlans ? "pointer" : "not-allowed",
+                opacity: hasEnabledPlans ? 1 : 0.65,
                 display: "flex",
                 flexDirection: "column",
                 gap: "8px",
@@ -523,15 +594,21 @@ export function KitzeSponsorDialog({
                   style={{
                     padding: "4px 10px",
                     borderRadius: "999px",
-                    backgroundColor: "rgba(79,70,229,0.16)",
-                    color: isDark ? "#a5b4fc" : "#4338ca",
+                    backgroundColor: hasEnabledPlans
+                      ? "rgba(79,70,229,0.16)"
+                      : palette.subtle,
+                    color: hasEnabledPlans
+                      ? isDark
+                        ? "#a5b4fc"
+                        : "#4338ca"
+                      : palette.muted,
                     fontSize: "12px",
                     fontWeight: 700,
                     fontFamily: "ui-monospace, SFMono-Regular, monospace",
                     whiteSpace: "nowrap",
                   }}
                 >
-                  From {lowestMonthlyLabel}
+                  {lowestMonthlyLabel ? `From ${lowestMonthlyLabel}` : "Unavailable"}
                 </span>
               </div>
               <p
@@ -542,20 +619,36 @@ export function KitzeSponsorDialog({
                   lineHeight: 1.45,
                 }}
               >
-                Feature your product in the sidebar rail &amp; results grid on{" "}
-                <strong style={{ color: palette.fg }}>{site.domain}</strong>.
-                Pick monthly or yearly, pay via Polar, and configure your ad
-                immediately.
+                {hasEnabledPlans ? (
+                  <>
+                    Feature your product in the sidebar rail &amp; results grid on{" "}
+                    <strong style={{ color: palette.fg }}>{site.domain}</strong>.
+                    Pick monthly or yearly, pay via Polar, and configure your ad
+                    immediately.
+                  </>
+                ) : (
+                  <>
+                    Single-site sponsorship plans for{" "}
+                    <strong style={{ color: palette.fg }}>{site.domain}</strong>{" "}
+                    are currently unavailable.
+                  </>
+                )}
               </p>
               <span
                 style={{
                   marginTop: "2px",
                   fontSize: "12px",
                   fontWeight: 600,
-                  color: isDark ? "#818cf8" : "#4f46e5",
+                  color: hasEnabledPlans
+                    ? isDark
+                      ? "#818cf8"
+                      : "#4f46e5"
+                    : palette.muted,
                 }}
               >
-                Choose monthly or yearly →
+                {hasEnabledPlans
+                  ? "Choose monthly or yearly →"
+                  : "Currently unavailable"}
               </span>
             </button>
 
@@ -689,90 +782,109 @@ export function KitzeSponsorDialog({
             </div>
 
             {/* Plan Cards */}
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
-                gap: "10px",
-              }}
-            >
-              {effectivePlans.map((plan) => {
-                const selected = plan.interval === selectedInterval;
-                return (
-                  <button
-                    key={plan.interval}
-                    type="button"
-                    onClick={() => setSelectedInterval(plan.interval)}
-                    style={{
-                      textAlign: "left",
-                      borderRadius: "14px",
-                      padding: "14px",
-                      cursor: "pointer",
-                      border: selected
-                        ? "2px solid #6366f1"
-                        : `1px solid ${palette.border}`,
-                      backgroundColor: selected
-                        ? isDark
-                          ? "rgba(79,70,229,0.16)"
-                          : "rgba(79,70,229,0.07)"
-                        : palette.surface,
-                      color: palette.fg,
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "4px",
-                      transition: "border-color 140ms ease, background-color 140ms ease",
-                    }}
-                  >
-                    <div
+            {hasEnabledPlans ? (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                  gap: "10px",
+                }}
+              >
+                {effectivePlans.map((plan) => {
+                  const selected = plan.interval === activePlan?.interval;
+                  return (
+                    <button
+                      key={plan.interval}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setSelectedInterval(plan.interval)}
                       style={{
+                        textAlign: "left",
+                        borderRadius: "14px",
+                        padding: "14px",
+                        cursor: "pointer",
+                        border: selected
+                          ? "2px solid #6366f1"
+                          : `1px solid ${palette.border}`,
+                        backgroundColor: selected
+                          ? isDark
+                            ? "rgba(79,70,229,0.16)"
+                            : "rgba(79,70,229,0.07)"
+                          : palette.surface,
+                        color: palette.fg,
                         display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "6px",
+                        flexDirection: "column",
+                        gap: "4px",
+                        transition:
+                          "border-color 140ms ease, background-color 140ms ease",
                       }}
                     >
-                      <span
+                      <div
                         style={{
-                          fontSize: "12px",
-                          fontWeight: 600,
-                          textTransform: "capitalize",
-                          color: palette.muted,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "6px",
                         }}
                       >
-                        {plan.interval}
-                      </span>
-                      {plan.savingsBadge && (
                         <span
                           style={{
-                            padding: "2px 7px",
-                            borderRadius: "999px",
-                            backgroundColor: "#10b981",
-                            color: "#052e16",
-                            fontSize: "10px",
-                            fontWeight: 700,
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            textTransform: "capitalize",
+                            color: palette.muted,
                           }}
                         >
-                          {plan.savingsBadge}
+                          {plan.interval}
                         </span>
-                      )}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: "22px",
-                        fontWeight: 800,
-                        letterSpacing: "-0.03em",
-                        marginTop: "2px",
-                      }}
-                    >
-                      {plan.label}
-                    </div>
-                    <div style={{ fontSize: "11px", color: palette.muted }}>
-                      {plan.subLabel}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                        {plan.savingsBadge && (
+                          <span
+                            style={{
+                              padding: "2px 7px",
+                              borderRadius: "999px",
+                              backgroundColor: "#10b981",
+                              color: "#052e16",
+                              fontSize: "10px",
+                              fontWeight: 700,
+                            }}
+                          >
+                            {plan.savingsBadge}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: "22px",
+                          fontWeight: 800,
+                          letterSpacing: "-0.03em",
+                          marginTop: "2px",
+                        }}
+                      >
+                        {plan.label}
+                      </div>
+                      <div style={{ fontSize: "11px", color: palette.muted }}>
+                        {plan.subLabel}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div
+                role="status"
+                style={{
+                  borderRadius: "14px",
+                  border: `1px solid ${palette.border}`,
+                  backgroundColor: palette.surface,
+                  padding: "16px",
+                  fontSize: "13px",
+                  color: palette.muted,
+                  lineHeight: 1.45,
+                }}
+              >
+                No single-site sponsorship plans are currently available.
+              </div>
+            )}
 
             {/* Perks */}
             <div
@@ -880,7 +992,10 @@ export function KitzeSponsorDialog({
             <button
               type="button"
               onClick={handleCheckout}
-              disabled={submitting}
+              disabled={
+                submitting ||
+                ((siteCheckoutReady || Boolean(onStartCheckout)) && !activePlan)
+              }
               style={{
                 height: "46px",
                 width: "100%",
@@ -890,8 +1005,16 @@ export function KitzeSponsorDialog({
                 color: "#ffffff",
                 fontSize: "14px",
                 fontWeight: 700,
-                cursor: submitting ? "wait" : "pointer",
-                opacity: submitting ? 0.7 : 1,
+                cursor: submitting
+                  ? "wait"
+                  : (siteCheckoutReady || Boolean(onStartCheckout)) && !activePlan
+                    ? "not-allowed"
+                    : "pointer",
+                opacity:
+                  submitting ||
+                  ((siteCheckoutReady || Boolean(onStartCheckout)) && !activePlan)
+                    ? 0.6
+                    : 1,
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -902,7 +1025,9 @@ export function KitzeSponsorDialog({
               {submitting
                 ? "Opening Polar checkout..."
                 : siteCheckoutReady || onStartCheckout
-                  ? `Continue to Polar Checkout (${activePlan?.label ?? "$69/mo"}) →`
+                  ? activePlan
+                    ? `Continue to Polar Checkout (${activePlan.label}) →`
+                    : "Single-site plans unavailable"
                   : "Continue on kitze.io/sponsors →"}
             </button>
 

@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 import {
   getDeterministicStartIndex,
@@ -108,7 +118,9 @@ export function useSponsorRotation<TSponsor>(
     count > 0 ? computeInitialIndex(count, initialIndex, seed) : null
   );
   const [manualPaused, setManualPaused] = useState(false);
-  const [interactionPaused, setInteractionPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const interactionPaused = hovered || focused;
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [isDocumentHidden, setIsDocumentHidden] = useState(false);
 
@@ -120,10 +132,12 @@ export function useSponsorRotation<TSponsor>(
         : getRotationIndex(count, rawIndex);
 
   const indexRef = useRef(index);
-  indexRef.current = index;
-
   const onRotateRef = useRef(onRotate);
-  onRotateRef.current = onRotate;
+
+  useIsomorphicLayoutEffect(() => {
+    indexRef.current = index;
+    onRotateRef.current = onRotate;
+  }, [index, onRotate]);
 
   // Detect `prefers-reduced-motion: reduce`
   useEffect(() => {
@@ -229,10 +243,10 @@ export function useSponsorRotation<TSponsor>(
 
   const pauseHandlers = useMemo<SponsorRotationPauseHandlers>(
     () => ({
-      onMouseEnter: () => setInteractionPaused(true),
-      onMouseLeave: () => setInteractionPaused(false),
-      onFocus: () => setInteractionPaused(true),
-      onBlur: () => setInteractionPaused(false),
+      onMouseEnter: () => setHovered(true),
+      onMouseLeave: () => setHovered(false),
+      onFocus: () => setFocused(true),
+      onBlur: () => setFocused(false),
     }),
     []
   );

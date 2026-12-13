@@ -181,13 +181,46 @@ export function accentTint(accent: string, percent = 18): string {
   return `color-mix(in srgb, ${accent.trim()} ${clamped}%, transparent)`;
 }
 
+const CSS_GRADIENT_RE = /gradient\s*\(/iu;
+const FIRST_HEX_COLOR_RE = /#(?:[\da-f]{6}|[\da-f]{3})(?![\da-f])/iu;
+
+export function isGradientCssValue(value: string): boolean {
+  return CSS_GRADIENT_RE.test(value);
+}
+
+export function resolveSolidAccentColor(
+  accent: string,
+  fallback: string = DEFAULT_SPONSOR_ACCENT
+): string {
+  const safeFallback = normalizeHex(fallback) ?? DEFAULT_SPONSOR_ACCENT;
+  const normalized = normalizeHex(accent);
+  if (normalized) {
+    return normalized;
+  }
+
+  const trimmed = accent.trim();
+  if (!isSafeCssColorValue(trimmed)) {
+    return safeFallback;
+  }
+
+  if (isGradientCssValue(trimmed)) {
+    const hexMatch = trimmed.match(FIRST_HEX_COLOR_RE);
+    if (hexMatch) {
+      return normalizeHex(hexMatch[0]) ?? safeFallback;
+    }
+    return safeFallback;
+  }
+
+  return trimmed;
+}
+
 function isSafeCssColorValue(value: string): boolean {
   const trimmed = value.trim();
   if (trimmed.length === 0 || trimmed.length > 256) {
     return false;
   }
-  // Block CSS injection tokens (semicolons, braces, url(), quotes, control chars)
-  if (/[;{}'"\\]|url\s*\(|expression\s*\(/iu.test(trimmed)) {
+  // Block CSS injection tokens (semicolons, braces, comments, url(), quotes, control chars)
+  if (/[;{}'"\\\u0000-\u001f\u007f]|\/\*|url\s*\(|expression\s*\(/iu.test(trimmed)) {
     return false;
   }
   return true;
@@ -218,13 +251,17 @@ export function buildSponsorAccentStyle(
   let resolvedFg: string;
   if (normalizedFgHex) {
     resolvedFg = normalizedFgHex;
-  } else if (typeof accentFg === "string" && isSafeCssColorValue(accentFg)) {
+  } else if (
+    typeof accentFg === "string" &&
+    isSafeCssColorValue(accentFg) &&
+    !isGradientCssValue(accentFg)
+  ) {
     resolvedFg = accentFg.trim();
   } else {
     resolvedFg = pickReadableForeground(resolvedAccent, options);
   }
 
-  const tintBase = resolvedAccent.includes("gradient(")
+  const tintBase = isGradientCssValue(resolvedAccent)
     ? resolvedFg
     : resolvedAccent;
 

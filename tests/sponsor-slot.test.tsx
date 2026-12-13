@@ -215,4 +215,27 @@ describe("<SponsorSlot />", () => {
     expect(link).toHaveAttribute("href", "/advertise");
     expect(link).not.toHaveAttribute("target");
   });
+
+  it("composes stripe and gradient layers on open slots and uses a solid footer text color", () => {
+    const gradient = "linear-gradient(135deg, #1d4ed8, #7c3aed)";
+    const { container } = render(
+      <SponsorSlot
+        sponsor={null}
+        openAccent={gradient}
+        advertiseHref="/advertise"
+      />
+    );
+
+    const card = container.querySelector(
+      '[data-sponsor-slot="open"]'
+    ) as HTMLElement;
+    const cta = container.querySelector(".ksr-slot__cta") as HTMLElement;
+
+    expect(card).not.toBeNull();
+    expect(cta).not.toBeNull();
+    expect(card.style.backgroundImage).toContain("repeating-linear-gradient(");
+    expect(card.style.backgroundImage).toContain(gradient);
+    expect(cta.style.color).not.toContain("gradient(");
+    expect(cta.style.color).toBe("rgb(10, 10, 10)");
+  });
 });

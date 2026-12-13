@@ -97,10 +97,7 @@ export function selectRotatedSponsors<T>(
   const result: T[] = [];
   for (let i = 0; i < targetCount; i += 1) {
     const idx = (start + i) % sponsors.length;
-    const item = sponsors[idx];
-    if (item !== undefined) {
-      result.push(item);
-    }
+    result.push(sponsors[idx] as T);
   }
 
   return result;

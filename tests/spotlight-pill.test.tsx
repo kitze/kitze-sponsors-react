@@ -124,4 +124,50 @@ describe("<SpotlightPill />", () => {
     expect(link).toHaveAttribute("data-custom-link", "true");
     expect(link).toHaveAttribute("href", "/advertise");
   });
+
+  it("derives valid solid icon and badge colors for gradient accents and blocks CSS injection", () => {
+    const { container, rerender } = render(
+      <SpotlightPill
+        sponsor={{
+          id: "spot_grad",
+          name: "GradientCo",
+          url: "https://gradient.example",
+          accent: "linear-gradient(135deg, #f97316, #ec4899)",
+          badge: "Pro",
+        }}
+      />
+    );
+
+    const icon = container.querySelector(
+      ".ksr-spotlight-pill__icon"
+    ) as HTMLElement;
+    const badge = container.querySelector(
+      ".ksr-spotlight-pill__badge"
+    ) as HTMLElement;
+
+    expect(icon).not.toBeNull();
+    expect(badge).not.toBeNull();
+    expect(icon.style.color).not.toContain("gradient(");
+    expect(icon.style.backgroundColor).not.toContain("gradient(");
+    expect(badge.style.color).not.toContain("gradient(");
+    expect(badge.style.backgroundColor).not.toContain("gradient(");
+    expect(icon.style.color).toBe("rgb(249, 115, 22)");
+    expect(badge.style.color).toBe("rgb(249, 115, 22)");
+
+    rerender(
+      <SpotlightPill
+        sponsor={{
+          id: "spot_inject",
+          name: "InjectCo",
+          url: "https://inject.example",
+          accent: "red; background-image: url(https://evil.example/x)",
+          badge: "Ad",
+        }}
+      />
+    );
+    const sanitizedIcon = container.querySelector(
+      ".ksr-spotlight-pill__icon"
+    ) as HTMLElement;
+    expect(sanitizedIcon.style.color).toBe("rgb(255, 209, 46)");
+  });
 });
